@@ -15,16 +15,20 @@
  */
 package com.example.curity.AuthZENTokenProcedure.procedures;
 
-import com.example.curity.AuthZENTokenProcedure.authzen.AuthZenPEP;
+import com.example.curity.AuthZENTokenProcedure.authzen.*;
 import com.example.curity.AuthZENTokenProcedure.config.AuthZENTokenProcedureConfig;
 import static com.example.curity.AuthZENTokenProcedure.procedures.AuthZENTokenProcedureConstants.ProcedureType.AUTHORIZATION_CODE;
 
+import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import se.curity.identityserver.sdk.attribute.Attribute;
+import se.curity.identityserver.sdk.attribute.Attributes;
+import se.curity.identityserver.sdk.attribute.token.AccessTokenAttributes;
 import se.curity.identityserver.sdk.data.tokens.TokenIssuerException;
 
 import se.curity.identityserver.sdk.procedure.token.AuthorizationCodeTokenProcedure;
 import se.curity.identityserver.sdk.procedure.token.context.AuthorizationCodeTokenProcedurePluginContext;
-import se.curity.identityserver.sdk.service.ExceptionFactory;
 import se.curity.identityserver.sdk.web.ResponseModel;
 import se.curity.identityserver.sdk.service.issuer.AccessTokenIssuer;
 import se.curity.identityserver.sdk.service.issuer.IdTokenIssuer;
@@ -32,9 +36,11 @@ import se.curity.identityserver.sdk.service.issuer.RefreshTokenIssuer;
 
 import java.util.HashMap;
 import java.time.Instant;
+import java.util.List;
 
 public final class AuthZENAuthorizationCodeTokenProcedure implements AuthorizationCodeTokenProcedure
 {
+    private static final Logger _logger = LoggerFactory.getLogger(AuthZENAuthorizationCodeTokenProcedure.class);
     private final AuthZENTokenProcedureConfig _configuration;
     private final AccessTokenIssuer accessTokenIssuer;
     private final RefreshTokenIssuer refreshTokenIssuer;
@@ -56,38 +62,107 @@ public final class AuthZENAuthorizationCodeTokenProcedure implements Authorizati
         var accessTokenData = context.getDefaultAccessTokenData();
 
         AuthZenPEP pep = new AuthZenPEP(_configuration, context);
-        boolean decision = pep.getAuthorization(context.subjectAttributes().getSubject(), "POST", AUTHORIZATION_CODE);
+        AuthZenPdpResponse response = pep.getAuthorization(context.subjectAttributes(), "POST", AUTHORIZATION_CODE);
 
-        try
+        switch (response)
         {
-            if(decision)
+            case AuthZenDecisionResponseAuthZen d ->
             {
-                var issuedAccessToken = accessTokenIssuer.issue(accessTokenData, issuedDelegation);
+                try
+                {
+                    _logger.debug("AuthZen True/False decision");
 
-                var refreshTokenData = context.getDefaultRefreshTokenData();
-                var issuedRefreshToken = refreshTokenIssuer.issue(refreshTokenData, issuedDelegation);
+                    boolean allowed = d.decision();
+                    if(allowed)
+                    {
+                        String issuedAccessToken = null;
 
-                var responseData = new HashMap<String, Object>(6);
-                responseData.put("access_token", issuedAccessToken);
-                responseData.put("scope", accessTokenData.getScope());
-                responseData.put("refresh_token", issuedRefreshToken);
-                responseData.put("token_type", "bearer");
-                responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
+                        issuedAccessToken = accessTokenIssuer.issue(accessTokenData, issuedDelegation);
 
-                var idTokenData = context.getDefaultIdTokenData();
-                if (idTokenData != null) {
-                    idTokenData.with(Attribute.of("at_hash", idTokenIssuer.atHash(issuedAccessToken)));
+                        var refreshTokenData = context.getDefaultRefreshTokenData();
+                        String issuedRefreshToken = null;
 
-                    responseData.put("id_token", idTokenIssuer.issue(idTokenData, issuedDelegation));
+                        issuedRefreshToken = refreshTokenIssuer.issue(refreshTokenData, issuedDelegation);
+
+                        var responseData = new HashMap<String, Object>(6);
+                        responseData.put("access_token", issuedAccessToken);
+                        responseData.put("scope", accessTokenData.getScope());
+                        responseData.put("refresh_token", issuedRefreshToken);
+                        responseData.put("token_type", "bearer");
+                        responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
+
+                        var idTokenData = context.getDefaultIdTokenData();
+                        if (idTokenData != null) {
+                            idTokenData.with(Attribute.of("at_hash", idTokenIssuer.atHash(issuedAccessToken)));
+
+                            responseData.put("id_token", idTokenIssuer.issue(idTokenData, issuedDelegation));
+                        }
+
+                        return ResponseModel.mapResponseModel(responseData);
+                    }
+
+                }
+                catch (TokenIssuerException e)
+                {
+                    throw new RuntimeException(e);
+                }
+            }
+            case AuthZenEvaluationsResponseAuthZen e ->
+            {
+                _logger.debug("AuthZen Multi Decision");
+                List<Boolean> decisions = e.decisions();
+
+                // handle multiple decisions
+            }
+            case AuthZenSearchResponse s ->
+            {
+                _logger.debug("AuthZen Search Decision");
+                List<AuthZenResource> resources = s.resources();
+
+                try {
+
+                    if(!resources.isEmpty())
+                    {
+                        String issuedAccessToken = null;
+
+                        Attribute a = Attribute.of(resources.getFirst().type(), resources.getFirst().id());
+                        Attributes as = accessTokenData.with(a);
+                        AccessTokenAttributes ata = AccessTokenAttributes.of(as);
+
+                        issuedAccessToken = accessTokenIssuer.issue(ata, issuedDelegation);
+
+                        var refreshTokenData = context.getDefaultRefreshTokenData();
+                        String issuedRefreshToken = null;
+
+                        issuedRefreshToken = refreshTokenIssuer.issue(refreshTokenData, issuedDelegation);
+
+                        var responseData = new HashMap<String, Object>(6);
+                        responseData.put("access_token", issuedAccessToken);
+                        responseData.put("scope", accessTokenData.getScope());
+                        responseData.put("refresh_token", issuedRefreshToken);
+                        responseData.put("token_type", "bearer");
+                        responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
+
+
+                        var idTokenData = context.getDefaultIdTokenData();
+                        if (idTokenData != null) {
+                            idTokenData.with(Attribute.of("at_hash", idTokenIssuer.atHash(issuedAccessToken)));
+
+                            responseData.put("id_token", idTokenIssuer.issue(idTokenData, issuedDelegation));
+                        }
+
+                        return ResponseModel.mapResponseModel(responseData);
+                    }
+
+                }
+                catch (TokenIssuerException e)
+                {
+                    throw new RuntimeException(e);
                 }
 
-                return ResponseModel.mapResponseModel(responseData);
             }
-
-            throw new TokenIssuerException();
-
-        } catch (TokenIssuerException e) {
-            return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
         }
+
+        return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
     }
 }

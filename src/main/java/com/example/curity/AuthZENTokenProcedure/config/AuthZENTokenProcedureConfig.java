@@ -55,6 +55,14 @@ public interface AuthZENTokenProcedureConfig extends Configuration
         @Description("Enable authorization for client used.")
         @DefaultBoolean(false)
         boolean getAuthorizeClient();
+
+        @Description("Enable Token Enrichment (Claim Insertion)")
+        @DefaultBoolean(false)
+        boolean getTokenEnrichment();
+
+        @Description("Enable Claim Search")
+        @DefaultBoolean(false)
+        boolean getClaimSearch();
     }
 
     interface PDPConfig extends Configuration

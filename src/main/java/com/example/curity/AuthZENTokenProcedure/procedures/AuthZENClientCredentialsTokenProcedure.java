@@ -15,7 +15,7 @@
  */
 package com.example.curity.AuthZENTokenProcedure.procedures;
 
-import com.example.curity.AuthZENTokenProcedure.authzen.AuthZenPEP;
+import com.example.curity.AuthZENTokenProcedure.authzen.*;
 import com.example.curity.AuthZENTokenProcedure.config.AuthZENTokenProcedureConfig;
 import se.curity.identityserver.sdk.data.tokens.TokenIssuerException;
 import se.curity.identityserver.sdk.procedure.token.ClientCredentialsTokenProcedure;
@@ -25,6 +25,7 @@ import se.curity.identityserver.sdk.web.ResponseModel;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 
 import static com.example.curity.AuthZENTokenProcedure.procedures.AuthZENTokenProcedureConstants.ProcedureType.CLIENT_CREDENTIALS;
 
@@ -48,27 +49,45 @@ public final class AuthZENClientCredentialsTokenProcedure implements ClientCrede
         var accessTokenData = context.getDefaultAccessTokenData();
 
         AuthZenPEP pep = new AuthZenPEP(_configuration, context);
-        boolean decision = pep.getAuthorization(context.subjectAttributes().getSubject(), "POST", CLIENT_CREDENTIALS);
+        AuthZenPdpResponse resp = pep.getAuthorization(context.subjectAttributes(), "POST", CLIENT_CREDENTIALS);
 
-        try
-        {
-            if (decision) {
-                var issuedAccessToken = accessTokenIssuer.issue(accessTokenData, issuedDelegation);
+        switch (resp) {
+            case AuthZenDecisionResponseAuthZen d ->
+            {
+                boolean allowed = d.decision();
+                try
+                {
+                    if (allowed)
+                    {
+                        var issuedAccessToken = accessTokenIssuer.issue(accessTokenData, issuedDelegation);
 
-                var responseData = new HashMap<String, Object>(4);
+                        var responseData = new HashMap<String, Object>(4);
 
-                responseData.put("scope", accessTokenData.getScope());
-                responseData.put("access_token", issuedAccessToken);
-                responseData.put("token_type", "bearer");
-                responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
+                        responseData.put("scope", accessTokenData.getScope());
+                        responseData.put("access_token", issuedAccessToken);
+                        responseData.put("token_type", "bearer");
+                        responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
 
-                return ResponseModel.mapResponseModel(responseData);
+                        return ResponseModel.mapResponseModel(responseData);
+                    }
+                    throw new TokenIssuerException();
+                }
+                catch (TokenIssuerException e)
+                {
+                    return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
+                }
             }
-            throw new TokenIssuerException();
+            case AuthZenEvaluationsResponseAuthZen e -> {
+                List<Boolean> decisions = e.decisions();
+                // handle multiple decisions
+            }
+            case AuthZenSearchResponse s -> {
+                List<AuthZenResource> resources = s.resources();
+                // handle search results
+            }
         }
-        catch (TokenIssuerException e)
-        {
-           return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
-        }
+
+
+        return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
     }
 }

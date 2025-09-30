@@ -20,6 +20,7 @@ import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.curity.identityserver.sdk.Nullable;
+import se.curity.identityserver.sdk.attribute.SubjectAttributes;
 import se.curity.identityserver.sdk.http.HttpResponse;
 import se.curity.identityserver.sdk.procedure.token.context.GrantTypeTokenProcedurePluginContext;
 import se.curity.identityserver.sdk.service.ExceptionFactory;
@@ -64,18 +65,25 @@ public class AuthZenPEP
         }
     }
 
-    public boolean getAuthorization(String subject, String method, String resource)
+    public AuthZenPdpResponse getAuthorization(SubjectAttributes subjectAttributes, String method, String resource)
     {
+        String raw = subjectAttributes
+                .get("attributes")
+                .getValue()
+                .toString();
+
+        JSONObject json = new JSONObject(raw);
+
+
         String authZenRequestBody = AuthZenHelper.getAuthZenRequest(
                 _config,
-                subject,
+                subjectAttributes.getSubject(),
+                json.get("role").toString(),
                 method,
                 resource,
                 _requestedScopes,
                 _clientId
                 );
-
-        _logger.error("authZenRequestBody: {}", authZenRequestBody);
 
         HttpResponse pdpResponse = _pdpClient.request(pdpURI)
                 .contentType("application/json")
@@ -86,24 +94,10 @@ public class AuthZenPEP
         if (pdpResponse.statusCode() != 200)
         {
             _logger.debug("PDP Http Status code {}", pdpResponse.statusCode());
-            return false;
         }
 
         JSONObject pdpResponseBody = new JSONObject(pdpResponse.body(HttpResponse.asString()));
 
-        boolean decision = pdpResponseBody.optBoolean("decision");
-
-        if (decision == Boolean.TRUE)
-        {
-            return true;
-        }
-        else if(decision == Boolean.FALSE)
-        {
-            return false;
-        }
-
-        _logger.debug("Unable to determine decision, returning Deny");
-
-        return false;
+        return AuthZenPdpResponseParser.parse(pdpResponseBody.toString());
     }
 }
