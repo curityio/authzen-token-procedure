@@ -51,8 +51,8 @@ public class AuthZenHelper
         if (config.getAuthzConfig().getClaimSearch())
         {
             _logger.debug("Performing AuthZen Claim Search");
-            final JSONObject actionObj = new JSONObject().put("name", "issue");
-            final JSONObject resourceObj = new JSONObject().put("type", "level");
+            final JSONObject actionObj = new JSONObject().put("name", "delete");
+            final JSONObject resourceObj = new JSONObject().put("type", "record");
 
             return new JSONObject()
                     .put(SUBJECT, subjectAttributes)

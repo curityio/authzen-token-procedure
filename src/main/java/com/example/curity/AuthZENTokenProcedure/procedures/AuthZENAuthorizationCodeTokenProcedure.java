@@ -19,12 +19,12 @@ import com.example.curity.AuthZENTokenProcedure.authzen.*;
 import com.example.curity.AuthZENTokenProcedure.config.AuthZENTokenProcedureConfig;
 import static com.example.curity.AuthZENTokenProcedure.procedures.AuthZENTokenProcedureConstants.ProcedureType.AUTHORIZATION_CODE;
 
-import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import se.curity.identityserver.sdk.attribute.Attribute;
 import se.curity.identityserver.sdk.attribute.Attributes;
 import se.curity.identityserver.sdk.attribute.token.AccessTokenAttributes;
+import se.curity.identityserver.sdk.attribute.token.IdTokenAttributes;
 import se.curity.identityserver.sdk.data.tokens.TokenIssuerException;
 
 import se.curity.identityserver.sdk.procedure.token.AuthorizationCodeTokenProcedure;
@@ -37,6 +37,7 @@ import se.curity.identityserver.sdk.service.issuer.RefreshTokenIssuer;
 import java.util.HashMap;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
 
 public final class AuthZENAuthorizationCodeTokenProcedure implements AuthorizationCodeTokenProcedure
 {
@@ -125,16 +126,19 @@ public final class AuthZENAuthorizationCodeTokenProcedure implements Authorizati
                     {
                         String issuedAccessToken = null;
 
-                        Attribute a = Attribute.of(resources.getFirst().type(), resources.getFirst().id());
-                        Attributes as = accessTokenData.with(a);
-                        AccessTokenAttributes ata = AccessTokenAttributes.of(as);
+                        List<String> resourceIds = resources.stream()
+                                .map(AuthZenResource::id)
+                                .distinct()
+                                .collect(Collectors.toList());
+
+                        Attribute resourceIdsAttr = Attribute.of("record", resourceIds);
+                        Attributes tokenAttrs = accessTokenData.with(resourceIdsAttr);
+                        AccessTokenAttributes ata = AccessTokenAttributes.of(tokenAttrs);
 
                         issuedAccessToken = accessTokenIssuer.issue(ata, issuedDelegation);
 
                         var refreshTokenData = context.getDefaultRefreshTokenData();
-                        String issuedRefreshToken = null;
-
-                        issuedRefreshToken = refreshTokenIssuer.issue(refreshTokenData, issuedDelegation);
+                        String issuedRefreshToken = refreshTokenIssuer.issue(refreshTokenData, issuedDelegation);
 
                         var responseData = new HashMap<String, Object>(6);
                         responseData.put("access_token", issuedAccessToken);
@@ -143,17 +147,18 @@ public final class AuthZENAuthorizationCodeTokenProcedure implements Authorizati
                         responseData.put("token_type", "bearer");
                         responseData.put("expires_in", accessTokenData.getExpires().getEpochSecond() - Instant.now().getEpochSecond());
 
-
                         var idTokenData = context.getDefaultIdTokenData();
-                        if (idTokenData != null) {
-                            idTokenData.with(Attribute.of("at_hash", idTokenIssuer.atHash(issuedAccessToken)));
 
-                            responseData.put("id_token", idTokenIssuer.issue(idTokenData, issuedDelegation));
+                        if (idTokenData != null) {
+                            Attributes idTokenAttrs = idTokenData
+                                    .with(resourceIdsAttr)
+                                    .with(Attribute.of("at_hash", idTokenIssuer.atHash(issuedAccessToken)));
+                            IdTokenAttributes ita = IdTokenAttributes.of(idTokenAttrs);
+                            responseData.put("id_token", idTokenIssuer.issue(ita, issuedDelegation));
                         }
 
                         return ResponseModel.mapResponseModel(responseData);
                     }
-
                 }
                 catch (TokenIssuerException e)
                 {
@@ -162,7 +167,6 @@ public final class AuthZENAuthorizationCodeTokenProcedure implements Authorizati
 
             }
         }
-
         return ResponseModel.problemResponseModel("token_issuer_exception", "Could not issue new tokens");
     }
 }
